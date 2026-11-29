@@ -1,10 +1,10 @@
 # FLAIR reproduction, analysis, and track validation (DS340W)
 
-This repository reproduces **FLAIR**, a zero-shot pipeline for tracking sharks in aerial video, adds instrumentation to study where the pipeline spends computation and how its candidate and track filtering behaves, and tests two modular changes: an automatic, track-level CLIP check that replaces FLAIR's manual track pruning (run end-to-end in notebook 04), and a temporal corroboration gate that skips propagation for isolated candidates (evaluated offline by a replay).
+This repository reproduces **FLAIR**, a zero-shot pipeline for tracking sharks in aerial video, adds instrumentation to study where the pipeline spends computation and how its candidate and track filtering behaves, and tests two modular changes: an automatic, track-level CLIP check that replaces FLAIR's manual track pruning (run end-to-end in notebook 04), and a temporal candidate corroboration (TCC) gate that skips propagation for isolated candidates (evaluated offline by a replay of logged candidates).
 
 - Course project: DS340W, Penn State
 - Team: Sam Ruch & Shawn Agaon
-- Original paper: Lalgudi et al. (2025), *Zero-shot shark tracking and biometrics from aerial imagery*, Methods in Ecology and Evolution (arXiv:2501.05717)
+- Original paper: Lalgudi et al. (2025), *Zero-shot shark tracking and biometrics from aerial imagery*, Methods in Ecology and Evolution (doi:10.1111/2041-210X.70116; arXiv:2501.05717)
 - Original code (MIT): https://github.com/conservation-technology-group/FLAIR
 
 ## What FLAIR does
@@ -31,25 +31,29 @@ This repository reproduces **FLAIR**, a zero-shot pipeline for tracking sharks i
 - `code/` : the modified block and its offline test harness (see "Novel block" below)
   - `track_validation.py`: the track-level CLIP validation block
   - `evaluation.py`: metrics (best-match Dice, union Dice, recall), track labeling, gate check
-  - `gate_runner.py`: offline gate on the released masks, plus diagnostics
+  - `gate_runner.py`: the released-mask test (the "offline gate") on the released masks, plus diagnostics
   - `test_modules.py`, `test_gate_runner.py`: tests on synthetic data (run with `python3 <file>`)
-  - `README_gate.txt`: how to run the offline gate in Colab
-- `analysis/` : gate replay (`replay_gate_comparison.py`) and figure scripts
+  - `README_gate.txt`: how to run the released-mask test ("offline gate") in Colab
+- `analysis/` : TCC gate replay (`replay_gate_comparison.py`) and figure scripts
 - `demo_data/` : the example blacktip video and its ground-truth masks, for the technical demo (third-party data, credited in `demo_data/README.md`)
-- `results/gate_replay/` : outputs of the gate replay (`variant_comparison.csv`, `gate_replay_summary.json`)
-- `PROTOCOL.md` : the frozen rule, metrics and pass criteria, written before the multi-clip results
-- `results/track_validation/` : result files for the novel block
-  - `offline_gate/`: frozen scorer on released masks, 9 clips (`diagnostics/` has crop montages for videos 3 and 5)
-  - `offline_gate_padded/`: post hoc, exploratory pad-to-square variant, 9 clips
-  - `e2e_blacktip/`, `e2e_video2/`, `e2e_video5/`, `e2e_video6/`: end-to-end runs of notebook 04 (`validation/` holds per-track scores, the selection and the evaluation; `run_info.json` holds the settings)
-- `results/` : outputs from the blacktip run (notebook 03), plus `track_validation/` described above
-  - `analysis_run_output.pdf`: printed Colab output of the full notebook 03 run, including the review plots and tables
-  - `funnel.json`: stage counts and compute (frame-passes)
-  - `track_features.csv`: per-track features for all 8 tracks FLAIR created
-  - `clip_candidates.csv`: CLIP scores for all 22 candidate boxes
-  - `candidate_summary.json`: summary of the on-track vs. off-track comparison
-  - `clip_candidates.png`: plot of those scores
-  - `run_info.json`: configuration, timings and environment
+- `PROTOCOL.md` : the validator rule, metrics and pass criteria, specified after preliminary analysis but before the multi-clip validator evaluation (our own record, not an independently timestamped preregistration)
+- `results/` : result files
+  - `dice_summary.csv`: Dice summary table read by the workflow in `code/README_gate.txt` (cell 1)
+  - `gate_replay/`: outputs of the TCC gate replay (`variant_comparison.csv`, `gate_replay_summary.json`)
+  - `track_validation/`: result files for the novel block
+    - `offline_gate/`: frozen scorer on released masks, 9 clips (`diagnostics/` has crop montages for videos 3 and 5)
+    - `offline_gate_padded/`: post hoc, exploratory pad-to-square variant, 9 clips
+    - `e2e_blacktip/`, `e2e_video2/`, `e2e_video5/`, `e2e_video6/`: end-to-end runs of notebook 04 (`validation/` holds per-track scores, the selection and the evaluation; `run_info.json` holds the settings)
+  - outputs from the blacktip run (notebook 03), at the top level of `results/`:
+    - `analysis_run_output.pdf`: printed Colab output of the full notebook 03 run, including the review plots and tables
+    - `funnel.json`: stage counts and compute (frame-passes)
+    - `track_features.csv`: per-track features for all 8 tracks FLAIR created
+    - `clip_candidates.csv`: CLIP scores for all 22 candidate boxes
+    - `candidate_summary.json`: summary of the on-track vs. off-track comparison
+    - `clip_candidates.png`: plot of those scores
+    - `run_info.json`: configuration, timings and environment
+
+**Terminology.** The paper calls the scoring of the authors' released masks the *released-mask test*. This repository's file and directory names (`offline_gate/`, `offline_gate_padded/`, `gate_runner.py`, `README_gate.txt`) keep the earlier name "offline gate", which refers to the validator, not to the temporal candidate corroboration (TCC) gate. The TCC gate is evaluated by an *offline replay*.
 
 ## How to run (Colab)
 
@@ -118,19 +122,19 @@ All numbers in this section come from a single 8-second blacktip shark clip and 
 | Confirmed by FLAIR | 1 |
 | Deleted by FLAIR's final filter | 7 |
 
-**Compute.** Propagation processed 986 frames in total, 4.16 times the 237 video frames. 747 of those frame-passes (76%) were spent in calls launched for tracks that FLAIR later deleted; 239 (24%) went to the surviving shark track. Stage times: mask generation 47 s, CLIP 7 s, propagation 171 s. Note that "deleted" does not always mean "false"; see below.
+**Compute.** Propagation processed 986 frames in total, 4.16 times the 237 video frames. 747 of those frame-passes (76%) were spent in calls launched for tracks that FLAIR later deleted; 239 (24%) went to the surviving shark track. Stage times: mask generation 47 s, CLIP 7 s, propagation 171 s. Frame-passes count the frames SAM2 propagation processes; they are a workload proxy, not measured runtime. Note that "deleted" does not always mean "false"; see below.
 
-**CLIP scores.** We labeled each CLIP candidate by whether it overlaps the track kept in `KEEP_KEYS` (7 candidates on the kept track, 15 not). The weakest on-track probability was 0.992 and two off-track candidates scored above it; a logit margin (target prompt minus the strongest other prompt) was no better (three off-track candidates above the weakest on-track value). So a single-frame CLIP score did not cleanly separate shark from non-shark candidates on this clip.
+**CLIP scores.** We labeled each CLIP candidate by whether it overlaps the track kept in `KEEP_KEYS` (7 candidates on the kept track, 15 not). The weakest on-track probability was 0.992 and two off-track candidates scored above it; a logit margin (target prompt minus the strongest other prompt) was no better (three off-track candidates above the weakest on-track value). So a single-frame CLIP score did not cleanly separate shark from non-shark candidates on this clip. Here "on the kept track" means an IoU of at least 0.5 with that track, among all 22 size-filtered candidates. The TCC replay below instead counts any positive IoU with the kept track, among the 13 CLIP-accepted candidates (8 shark-overlapping, 5 off-shark), so one candidate (IoU 0.476) is off-track here but shark-overlapping there. Both definitions use our own kept track as a proxy, not independent ground truth.
 
 ## Novel block: automatic track-level CLIP validation
 
-**What changed.** FLAIR ends with a manual step: a person looks at each track and lists the real sharks in `KEEP_KEYS`. In notebook 04 that step is replaced by a rule that uses FLAIR's own CLIP model. For each track we sample up to 10 evenly spaced frames, crop each frame the way FLAIR does (mask box + 25 px), score the crop with the same CLIP model, prompts and preprocessing, and keep the track if the median score (`median_clip`, primary) or the 25th percentile (`q25_clip`, secondary) is at least 0.95. The threshold is FLAIR's own candidate-filter value and was fixed in advance; it was not tuned. The rule, metrics and pass criteria are in [`PROTOCOL.md`](PROTOCOL.md).
+**What changed.** FLAIR provides an optional final manual pruning step: a person looks at each track and lists the real sharks in `KEEP_KEYS`. In notebook 04 that step is replaced by a rule that uses FLAIR's own CLIP model. For each track we sample up to 10 evenly spaced frames in which the track's mask is non-empty, crop each frame the way FLAIR does (mask box + 25 px), score the crop with the same CLIP model, prompts and preprocessing, and keep the track if the median score (`median_clip`, primary) or the 25th percentile (`q25_clip`, secondary) is at least 0.95. The 0.95 threshold is inherited from FLAIR's candidate filter. The aggregation rule, threshold and pass criteria were specified after preliminary analysis (per-track CLIP scores on the blacktip clip and a saved-mask failure analysis on videos 2, 5 and 6) but before the multi-clip validator evaluation, and were not changed after seeing the multi-clip results. They are recorded in [`PROTOCOL.md`](PROTOCOL.md), which is our own record, not an independently timestamped preregistration.
 
-**Metrics.** *Best-match Dice* is the parent paper's metric; it cannot penalize extra tracks. *Union Dice* is ours and does penalize extra area. *Recall* counts a ground-truth shark as found if any kept mask has Dice at least 0.5 with it. The *oracle* keeps exactly the tracks that lie on a ground-truth shark; it uses ground truth and is not deployable, so it is only a reference.
+**Metrics.** *Best-match Dice*, as implemented in the authors' released scoring code, takes for each ground-truth shark observation the maximum Dice with any retained predicted track, averages over sharks within each scored frame, then averages over frames. It does not penalize unmatched extra tracks. *Union Dice* compares the union of the retained predicted masks with the union of the ground-truth masks, so extra area counts against it. *Recall* is the share of ground-truth shark observations (frame-shark pairs) matched at Dice at least 0.5. A *shark-associated* track has at least 50% of its mask area inside the ground-truth union in at least 50% of the scored annotated frames where its mask is non-empty. The *oracle* keeps exactly the shark-associated tracks; it is a ground-truth-informed reference, not a guaranteed upper bound and not deployable. For a fixed set of masks, pruning cannot increase best-match Dice or recall, while union Dice can rise or fall.
 
 ### End-to-end evaluation on source video (notebook 04)
 
-Each track is scored on up to 10 frames across the whole track. "Baseline" keeps every track FLAIR produced in the same run.
+Each track is scored on up to 10 evenly spaced non-empty frames across the whole track. "Baseline" keeps every track FLAIR produced in the same run.
 
 | Clip | Tracks (shark / extra) | Baseline Dice (best-match / union) | After `median_clip` | Outcome |
 |---|---|---|---|---|
@@ -139,13 +143,13 @@ Each track is scored on up to 10 frames across the whole track. "Baseline" keeps
 | video 5 | 3 (1 / 2) | 0.822 / 0.371, recall 1.0 | shark deleted: 0.000 / 0.000, recall 0 | harmed |
 | video 6 | 3 (1 / 2) | 0.717 / 0.281, recall 0.767 | all tracks deleted: 0.000 / 0.000, recall 0 | harmed |
 
-Helped on 1 of 4 clips, harmed on 2, neutral on 1. In video 2 one false track (track 13) is kept at 0.989. In videos 5 and 6 the real shark's median score (0.893 and 0.942) is below the extras' or below the threshold. Our end-to-end baseline on video 2 is lower than the released masks (our run produced 15 tracks vs. 27), so these numbers are relative to our own runs.
+Helped on 1 of 4 clips, harmed on 2, neutral on 1. In video 2 one track classified as extra under our shark-association criterion (track 13) is kept at 0.989. Its shark overlap meets the criterion in only 17 of its 36 non-empty annotated frames (0.472, below 0.5), yet it supplies useful matches on some frames: the oracle, which excludes it, has lower best-match Dice (0.614) and recall (0.895) than the unpruned baseline. In videos 5 and 6 the real shark's median score (0.893 and 0.942) is below the extras' or below the threshold. Our end-to-end baseline on video 2 contains fewer tracks than the released masks (our run produced 15 vs. 27), so these numbers are relative to our own runs.
 
-### Offline gate on the released masks (9 clips, frozen scorer)
+### Released-mask evaluation (the "offline gate", 9 clips, frozen scorer)
 
 Median-score rule, scored on annotated frames only. Details per clip are in `results/track_validation/offline_gate/`.
 
-| Clip | Extra tracks removed | Real shark deleted? | Notes |
+| Clip | Extra tracks removed | Shark-associated track deleted? | Notes |
 |---|---|---|---|
 | video 2 | 23 of 24 | no | union Dice 0.124 to 0.674 (oracle 0.689) |
 | video 6 | 2 of 3 | no | union 0.633 to 0.724 (oracle 0.788) |
@@ -154,9 +158,9 @@ Median-score rule, scored on annotated frames only. Details per clip are in `res
 | white1 | none present | **yes** | only shark (0.937, 4 observations) deleted; Dice 0.920 to 0 |
 | videos 1, 4, 7, blacktip | none present | no | no change (video 7's shark is close to the line at 0.955) |
 
-**The pre-specified gate fails** (it required `median_clip` to pass on videos 5 and 2 and not to harm others). The raw 25th-percentile rule is worse: it deletes real sharks on videos 1 and 7 as well.
+**The pre-specified pass criteria are not met** (they required `median_clip` to pass on videos 5 and 2 and not to harm others). The raw 25th-percentile rule is worse: it deletes real sharks on videos 1 and 7 as well.
 
-**The offline and end-to-end evaluations can differ.** The offline gate scores tracks only on annotated frames, where the shark is likely visible; end-to-end runs score each track across its whole life. On video 6, for example, the shark scores 0.964 on annotated frames (offline) but its end-to-end median is 0.942. We have not verified this explanation beyond that one diagnostic, so the offline gate may be optimistic, but we cannot say by how much.
+**The released-mask and end-to-end evaluations can differ.** The released-mask test scores tracks only on annotated frames, where the shark is likely visible; end-to-end runs score each track across its whole life. On video 6, for example, the shark scores 0.964 in the released-mask track table but its end-to-end median is 0.942. The two runs use different masks and sampling, so we do not establish the cause. The difference is consistent with the released-mask test being optimistic, but we checked only this one clip and cannot say by how much.
 
 ### Exploratory: pad-to-square variant (post hoc)
 
@@ -165,30 +169,31 @@ CLIP's default preprocessing center-crops to a square, which can trim elongated 
 ### Reproducing the novel-block results
 
 - **Tests (no GPU or data needed):** `python3 code/test_modules.py` and `python3 code/test_gate_runner.py`.
-- **Offline gate:** follow `code/README_gate.txt` in Colab (needs the released masks and ground truth from the Zenodo record, in `UnzippedData/`).
+- **Released-mask test ("offline gate"):** follow `code/README_gate.txt` in Colab. The workflow reads `results/dice_summary.csv` (included in this repository) and also needs the released masks and ground truth from the Zenodo record, in `UnzippedData/`.
 - **End-to-end:** open `notebooks/04_FLAIR_track_validation.ipynb`, set `TRACK_FILTER`, `SOURCE_VIDEO` (or `FRAMES_SOURCE_DIR`) and the ground-truth paths in the Configuration cell, and run all. Do not re-run the Configuration cell partway through a session, because it resets the run state.
-- **Gate replay:** see "Temporal corroboration gate (offline replay)" below (CPU only).
+- **TCC gate replay:** see "Temporal candidate corroboration (TCC) gate (offline replay)" below (CPU only).
 
-## Temporal corroboration gate (offline replay)
+## Temporal candidate corroboration (TCC) gate (offline replay)
 
 A second modular change: before SAM 2 propagation, drop a CLIP-accepted box that has no accepted box on an adjacent sampled frame within one mean box diagonal. It is **not** part of notebook 04. It is evaluated by a replay of the logged blacktip candidates (`results/clip_candidates.csv`, `results/track_features.csv`) through FLAIR's propagation schedule.
 
 Run from the repository root (CPU only, takes seconds): `python3 analysis/replay_gate_comparison.py results`
 
-The script first asserts that the replay reproduces the logged baseline (8 tracks, 868 + 118 = 986 frame-passes). Expected result for the gate (lambda = 1): 507 frame-passes (48.6% fewer), 3 tracks launched, 0 off-shark tracks, 8 of 8 shark candidates kept. Outputs: `results/gate_replay/variant_comparison.csv` and `gate_replay_summary.json`.
+The script first asserts that the replay reproduces the logged baseline (8 tracks, 868 + 118 = 986 frame-passes). Expected result for the default setting (lambda = 1): 507 frame-passes (48.6% fewer; frame-passes are a workload proxy, not measured runtime), 3 tracks launched, 0 off-shark tracks, 8 of 8 shark-overlapping candidates retained. Outputs: `results/gate_replay/variant_comparison.csv` and `gate_replay_summary.json`.
 
-This is a simulation on one clip. It has not been run inside the pipeline on a GPU. The on-shark and off-shark tags used to count off-shark tracks come from our own choice of kept track on the blacktip clip, not from ground-truth masks.
+This is a simulation on one clip. It has not been run inside the pipeline on a GPU, so GPU runtime savings have not been measured. The on-shark and off-shark tags used to count off-shark tracks come from our own choice of kept track on the blacktip clip (a candidate is shark-overlapping if it has positive IoU with that track), not from ground-truth masks; this differs from the IoU >= 0.5 labels in notebook 03. The parameter ranges over which the gate passes were identified retrospectively with these labels.
 
-Known blind spot: the gate drops a shark that is seen on only one sampled frame, for example one that enters on the last sampled frame, moves quickly, or is visible only briefly. Exempting the last sampled frame (variant D2) avoids part of this but saves less (36.7%).
+Known blind spot: the gate can reject a shark detected on only one sampled frame (for example one that enters on the last sampled frame, moves quickly, or is visible only briefly) if no sufficiently close accepted neighbor exists. Exempting the last sampled frame (variant D2) addresses some of these cases but gives a smaller replay-estimated reduction (36.7% fewer frame-passes). If the gate would reject every candidate, it is switched off for that video.
 
 Optional: `python3 analysis/make_figures_tcc.py results` and `python3 analysis/make_figures_validation.py results/track_validation` redraw the gate and validation figures from the committed results (run from the repository root; both need matplotlib, and the second also needs Pillow). Output file names do not follow the paper's figure numbers. They write a `fig/` folder and `val_tables.json` in the current folder; do not commit those.
 
 ## Limitations
 
 - The reproduction and instrumentation results use one clip, one animal. Nothing there shows that any filter rule generalizes.
-- The track-validation evidence is small: four end-to-end clips and nine offline clips, several with only one or two sharks. The offline gate may be optimistic, and the pad-to-square variant is post hoc and untested end-to-end.
+- The track-validation evidence is small: four end-to-end clips and nine offline clips, several with only one or two sharks. The released-mask test may be optimistic, and the pad-to-square variant is post hoc and untested end-to-end.
+- Videos 2, 5 and 6 were inspected in our saved-mask failure analysis before the multi-clip validator evaluation, and the white shark clip had also been inspected, so none of them is a pristine holdout. `PROTOCOL.md` is our own record, not an independently timestamped preregistration. The validator's results are mixed.
 - Candidate labels in the instrumentation results come from our own `KEEP_KEYS` choice. In the track-validation results, track labels (shark-associated or not) come from ground-truth masks.
-- The temporal corroboration gate is an offline replay on one clip (blacktip). It has not been run inside the pipeline, it does not measure mask quality (Dice), and it can drop a shark seen on only one sampled frame.
+- The temporal candidate corroboration (TCC) gate is an offline replay on one clip (blacktip). It has not been run inside the pipeline, it does not measure mask quality (Dice), it can reject a shark seen on only one sampled frame, and its workload reduction is measured in frame-passes, not runtime.
 - Our end-to-end baselines differ from the released masks (different track counts), so results are relative to our own runs.
 - Tracks that overlap the shark but were deleted count as "deleted" in the compute figures, not as false detections.
 - The reproduction check shows our cleaned notebook matches the original notebook's output. Our recomputed Dice values on the released masks are close to the published values (0.820 vs 0.821 mean on videos 3 to 7, 0.920 vs 0.919 on the white shark clip, 0.879 vs 0.881 on the blacktip clip) but lower on video 2 (0.795 vs 0.807). We have not checked video 1 against the supplementary table, so we do not claim to reproduce the paper's Dice exactly.
@@ -198,14 +203,15 @@ Optional: `python3 analysis/make_figures_tcc.py results` and `python3 analysis/m
 If we had four more months, we would investigate three directions. They match Section VIII of the paper. None has been implemented or tested.
 
 - **Hybrid CLIP and geometry/contrast track classifier.** Replace the single median-CLIP rule with a small interpretable classifier (for example logistic regression or a shallow decision tree) that reads CLIP scores together with shape (elongation, relative area, area stability), persistence and mask-to-water contrast, tested by holding out one whole video at a time. Limits: only 43 labeled tracks (14 shark, 29 extra, most extras from one video).
-- **Adaptive candidate detection for higher recall.** First trace where a missed shark (for example the second shark on video 6) drops out of the pipeline, then test denser sampling or a targeted rescue pass with looser filters near uncertain or disappearing detections. Extra candidates would need stronger pruning, such as the classifier above, or a person. This differs from the temporal corroboration gate, which saves compute.
+- **Adaptive candidate detection for higher recall.** First trace where unmatched ground-truth shark observations (for example, the 20 of 86 annotated shark observations across 66 frames that are unmatched in the end-to-end video 6 baseline; the ground truth does not establish individual shark identities) drop out of the pipeline, then test denser sampling or a targeted rescue pass with looser filters near uncertain or disappearing detections. Extra candidates would need stronger pruning, such as the classifier above, or a person. This differs from the TCC gate, which is intended to reduce propagation workload.
 - **FLAIR-assisted lightweight supervised model.** Use FLAIR to propose masks on representative footage, have a person verify or correct them, train a small supervised model, and compare it with FLAIR on similar and on changed footage (a new site, species, water conditions or camera).
 
 ## Related work that motivated this
 
-- Lalgudi et al. (2025), FLAIR, Methods in Ecology and Evolution.
+- Lalgudi et al. (2025), FLAIR, Methods in Ecology and Evolution (doi:10.1111/2041-210X.70116).
 - DiGiacomo et al. (2026), PLOS ONE, white shark aerial morphometrics (altitude-aware cropping and mask-quality ideas).
 - Delgado-Garcia et al. (2026), Journal of Fish Biology, whale shark detection (aggregating predictions over several frames to reduce false positives).
+- Bewley et al. (2016), SORT, and Zhang et al. (2022), ByteTrack: tracking-by-detection methods that associate detections across frames, the idea behind the TCC gate's neighbor check.
 
 ## License and credits
 
